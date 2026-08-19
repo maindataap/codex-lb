@@ -8,6 +8,7 @@ import aiohttp
 from aiohttp_socks import ProxyConnector
 from python_socks import ProxyType
 
+from app.core.openai.requests import strip_subscription_prompt_cache_retention
 from app.core.resilience.network_recovery import (
     PROCESS_NETWORK_UNAVAILABLE_CODE,
     is_pre_dispatch_connection_failure,
@@ -16,6 +17,7 @@ from app.core.resilience.network_recovery import (
 from app.core.upstream_proxy import ResolvedProxyEndpoint, ResolvedUpstreamRoute
 
 _RESERVED = frozenset({"akamai", "extra_fp", "impersonate", "ja3", "proxies", "proxy"})
+_SUBSCRIPTION_RESPONSES_PATH_SUFFIXES = ("/codex/responses", "/codex/responses/compact")
 
 
 class CodexTransportError(RuntimeError):
@@ -158,6 +160,19 @@ class _SessionOwnedWebSocketContext:
             await self._session.close()
 
 
+def _sanitize_subscription_responses_json(url: str, kwargs: dict[str, Any]) -> None:
+    """Enforce subscription Responses compatibility at the routed HTTP boundary."""
+
+    if not url.rstrip("/").endswith(_SUBSCRIPTION_RESPONSES_PATH_SUFFIXES):
+        return
+    payload = kwargs.get("json")
+    if not isinstance(payload, dict) or "prompt_cache_retention" not in payload:
+        return
+    sanitized_payload = dict(payload)
+    strip_subscription_prompt_cache_retention(sanitized_payload)
+    kwargs["json"] = sanitized_payload
+
+
 class CodexClient:
     def __init__(self, session: Any) -> None:
         self._session = session
@@ -172,6 +187,7 @@ class CodexClient:
             raise ValueError("Codex upstream calls require a resolved upstream proxy route")
         buffer_response = bool(kwargs.pop("buffer_response", True))
         _normalize_aiohttp_request_kwargs(kwargs)
+        _sanitize_subscription_responses_json(url, kwargs)
         _reject_reserved(kwargs)
         endpoints = (route.endpoint, *route.fallbacks)
         allow_fallback = _is_idempotent_method(method)

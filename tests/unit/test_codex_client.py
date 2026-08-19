@@ -140,6 +140,32 @@ async def test_request_passes_resolver_proxy_and_builtin_fingerprint(route: Reso
 
 
 @pytest.mark.asyncio
+async def test_routed_subscription_responses_request_strips_prompt_cache_retention(
+    route: ResolvedUpstreamRoute,
+) -> None:
+    session = _Session()
+    client = CodexClient(session)
+    payload = {
+        "model": "gpt-5.6-sol",
+        "prompt_cache_key": "thread_123",
+        "prompt_cache_retention": "24h",
+    }
+
+    await client.request(
+        "POST",
+        "https://chatgpt.com/backend-api/codex/responses",
+        route=route,
+        json=payload,
+    )
+
+    assert session.calls[0]["json"] == {
+        "model": "gpt-5.6-sol",
+        "prompt_cache_key": "thread_123",
+    }
+    assert payload["prompt_cache_retention"] == "24h"
+
+
+@pytest.mark.asyncio
 async def test_streaming_request_can_opt_out_of_response_buffering(route: ResolvedUpstreamRoute) -> None:
     session = _Session()
     client = CodexClient(session)

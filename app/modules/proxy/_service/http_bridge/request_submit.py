@@ -422,6 +422,7 @@ class _HTTPBridgeRequestSubmitMixin:
                 or _payload_has_responses_lite_websocket_marker(upstream_payload)
             ),
         )
+        strip_subscription_prompt_cache_retention(upstream_payload)
         forwarded_service_tier = _normalize_service_tier_value(upstream_payload.get("service_tier"))
         input_item_count = 0
         input_full_fingerprint: str | None = None
@@ -490,6 +491,7 @@ class _HTTPBridgeRequestSubmitMixin:
             )
             if slim_summary is not None:
                 upstream_payload = slimmed_payload
+                strip_subscription_prompt_cache_retention(upstream_payload)
                 text_data = json.dumps(upstream_payload, ensure_ascii=True, separators=(",", ":"))
                 logger.warning(
                     (

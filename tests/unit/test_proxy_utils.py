@@ -4517,6 +4517,24 @@ def test_websocket_installation_metadata_stamping_rechecks_response_create_size(
     assert exc_info.value.payload["error"]["code"] == "payload_too_large"
 
 
+def test_websocket_installation_metadata_stamping_strips_deprecated_prompt_cache_retention():
+    text_data = json.dumps(
+        {
+            "type": "response.create",
+            "model": "gpt-5.6-sol",
+            "input": "hi",
+            "prompt_cache_key": "cache-key",
+            "prompt_cache_retention": "24h",
+        }
+    )
+    account = cast(Any, SimpleNamespace(id="acc_ws_cache", codex_installation_id="account-installation"))
+
+    stamped = json.loads(websocket_mixin._websocket_text_with_account_installation_id(text_data, account))
+
+    assert stamped["prompt_cache_key"] == "cache-key"
+    assert "prompt_cache_retention" not in stamped
+
+
 def test_response_create_client_metadata_reads_turn_metadata_case_insensitively():
     metadata = proxy_service._response_create_client_metadata(
         {},
@@ -7630,6 +7648,8 @@ async def test_stream_responses_derives_lite_http_header_from_additional_tools(m
             "model": "gpt-5.6-sol",
             "instructions": "",
             "input": [additional_tools, {"role": "user", "content": "inspect"}],
+            "prompt_cache_key": "cache-key",
+            "prompt_cache_retention": "24h",
             "client_metadata": {
                 proxy_module.CODEX_RESPONSES_LITE_WEBSOCKET_METADATA_KEY: "stale",
                 "keep": "yes",
@@ -7666,6 +7686,8 @@ async def test_stream_responses_derives_lite_http_header_from_additional_tools(m
     assert upstream_payload["client_metadata"] == {
         "keep": "yes",
     }
+    assert upstream_payload["prompt_cache_key"] == "cache-key"
+    assert "prompt_cache_retention" not in upstream_payload
     assert upstream_payload["reasoning"] == {
         "context": "all_turns",
         "effort": "high",
@@ -7714,6 +7736,8 @@ async def test_stream_responses_uses_websocket_transport_and_marks_lite_payload(
             "model": "gpt-5.6-sol",
             "instructions": "hi",
             "input": [additional_tools, {"role": "user", "content": "hi"}],
+            "prompt_cache_key": "cache-key",
+            "prompt_cache_retention": "24h",
             "client_metadata": {
                 proxy_module.CODEX_RESPONSES_LITE_WEBSOCKET_METADATA_KEY: "stale",
                 "keep": "yes",
@@ -7749,6 +7773,8 @@ async def test_stream_responses_uses_websocket_transport_and_marks_lite_payload(
         "vendor_hint": 7,
     }
     assert request_payload == expected_request_payload
+    assert request_payload["prompt_cache_key"] == "cache-key"
+    assert "prompt_cache_retention" not in request_payload
     assert "context" not in cast(Mapping[str, JsonValue], payload.to_payload()["reasoning"])
     upstream_headers = cast(dict[str, str], session.ws_calls[0]["headers"])
     assert proxy_module.CODEX_RESPONSES_LITE_HEADER not in {key.lower() for key in upstream_headers}

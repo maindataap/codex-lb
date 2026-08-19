@@ -5181,6 +5181,8 @@ def test_http_bridge_request_text_replaces_client_installation_id() -> None:
             "model": "gpt-5.4",
             "instructions": "",
             "input": [{"role": "user", "content": [{"type": "input_text", "text": "hi"}]}],
+            "prompt_cache_key": "cache-key",
+            "prompt_cache_retention": "24h",
             "client_metadata": {
                 "x-codex-installation-id": "client-installation",
                 "x-codex-turn-metadata": '{"installation_id":"client-installation","turn_id":"payload-turn"}',
@@ -5198,6 +5200,8 @@ def test_http_bridge_request_text_replaces_client_installation_id() -> None:
             "type": "response.create",
             "model": "gpt-5.4",
             "input": [],
+            "prompt_cache_key": "fresh-cache-key",
+            "prompt_cache_retention": "24h",
             "client_metadata": {"x-codex-installation-id": "client-replay"},
         },
         separators=(",", ":"),
@@ -5205,14 +5209,20 @@ def test_http_bridge_request_text_replaces_client_installation_id() -> None:
 
     updated_text = service._http_bridge_text_with_account_installation_id(session, request_state, text_data)
 
-    assert json.loads(updated_text)["client_metadata"] == {
+    updated_payload = json.loads(updated_text)
+    assert updated_payload["client_metadata"] == {
         "x-codex-installation-id": "account-installation",
         "x-codex-turn-metadata": '{"installation_id":"account-installation","turn_id":"payload-turn"}',
     }
+    assert updated_payload["prompt_cache_key"] == "cache-key"
+    assert "prompt_cache_retention" not in updated_payload
     assert request_state.fresh_upstream_request_text is not None
-    assert json.loads(request_state.fresh_upstream_request_text)["client_metadata"] == {
+    fresh_payload = json.loads(request_state.fresh_upstream_request_text)
+    assert fresh_payload["client_metadata"] == {
         "x-codex-installation-id": "account-installation",
     }
+    assert fresh_payload["prompt_cache_key"] == "fresh-cache-key"
+    assert "prompt_cache_retention" not in fresh_payload
 
 
 def test_http_bridge_request_text_rejects_installation_metadata_size_overflow(

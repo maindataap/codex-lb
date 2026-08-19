@@ -74,6 +74,7 @@ from app.core.openai.models import OpenAIEvent
 from app.core.openai.parsing import parse_sse_event
 from app.core.openai.requests import (
     ResponsesRequest,
+    strip_subscription_prompt_cache_retention,
 )
 from app.core.resilience.network_recovery import (
     NetworkRecoveryDecision,
@@ -742,6 +743,7 @@ def _websocket_text_with_account_installation_id(text_data: str, account: Accoun
         return text_data
     codex_installation_id = getattr(account, "codex_installation_id", None)
     apply_codex_installation_metadata(cast(dict[str, JsonValue], payload), codex_installation_id)
+    strip_subscription_prompt_cache_retention(cast(dict[str, JsonValue], payload))
     return json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
 
 

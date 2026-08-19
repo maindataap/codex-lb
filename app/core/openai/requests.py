@@ -786,7 +786,6 @@ class ResponsesCompactRequest(BaseModel):
 _UNSUPPORTED_UPSTREAM_FIELDS = {
     "max_output_tokens",
     "metadata",
-    "prompt_cache_retention",
     "safety_identifier",
     "temperature",
     "top_p",
@@ -823,7 +822,14 @@ def _strip_unsupported_fields(
     # cache-affinity/observability-only; see ``canonicalized_tools``.
     for key in _UNSUPPORTED_UPSTREAM_FIELDS:
         payload.pop(key, None)
+    strip_subscription_prompt_cache_retention(payload)
     return payload
+
+
+def strip_subscription_prompt_cache_retention(payload: MutableJsonObject) -> None:
+    """Remove the deprecated cache-retention control before subscription egress."""
+
+    payload.pop("prompt_cache_retention", None)
 
 
 def responses_request_has_explicit_prompt_cache_controls(payload: ResponsesRequest) -> bool:

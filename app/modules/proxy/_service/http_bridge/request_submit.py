@@ -49,6 +49,7 @@ from app.core.errors import (
 from app.core.openai.parsing import parse_sse_event
 from app.core.openai.requests import (
     ResponsesRequest,
+    strip_subscription_prompt_cache_retention,
 )
 from app.core.resilience.overload import is_local_overload_error_code
 from app.core.types import JsonValue
@@ -279,6 +280,7 @@ def _text_with_account_installation_id(text_data: str, codex_installation_id: st
     if not isinstance(payload, dict):
         return text_data
     apply_codex_installation_metadata(cast(dict[str, JsonValue], payload), codex_installation_id)
+    strip_subscription_prompt_cache_retention(cast(dict[str, JsonValue], payload))
     return json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
 
 

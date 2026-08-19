@@ -26,7 +26,7 @@ from app.core.clients.proxy import (
 )
 from app.core.config.settings import DEFAULT_HOME_DIR, get_settings
 from app.core.errors import OpenAIErrorEnvelope, openai_error
-from app.core.openai.requests import ResponsesRequest
+from app.core.openai.requests import ResponsesRequest, strip_subscription_prompt_cache_retention
 from app.core.types import JsonValue
 from app.core.utils.json_guards import is_json_mapping
 from app.modules.proxy._service.support import (
@@ -201,6 +201,7 @@ def _response_create_text(
             or _payload_has_responses_lite_websocket_marker(upstream_payload)
         ),
     )
+    strip_subscription_prompt_cache_retention(upstream_payload)
     return json.dumps(upstream_payload, ensure_ascii=True, separators=(",", ":"))
 
 
@@ -226,6 +227,7 @@ def _response_create_text_with_size_guard(
             or _payload_has_responses_lite_websocket_marker(upstream_payload)
         ),
     )
+    strip_subscription_prompt_cache_retention(upstream_payload)
     text_data = json.dumps(upstream_payload, ensure_ascii=True, separators=(",", ":"))
     payload_size = len(text_data.encode("utf-8"))
     max_bytes = _upstream_response_create_max_bytes()
@@ -295,6 +297,7 @@ def _response_create_text_with_account_installation_id(
     upstream_payload = cast(dict[str, JsonValue], raw_payload)
 
     apply_codex_installation_metadata(upstream_payload, installation_id)
+    strip_subscription_prompt_cache_retention(upstream_payload)
     return json.dumps(upstream_payload, ensure_ascii=True, separators=(",", ":"))
 
 

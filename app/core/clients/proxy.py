@@ -67,6 +67,7 @@ from app.core.openai.parsing import (
 from app.core.openai.requests import (
     ResponsesCompactRequest,
     ResponsesRequest,
+    strip_subscription_prompt_cache_retention,
     validate_compact_input_wire_budget,
 )
 from app.core.resilience.circuit_breaker import (
@@ -2762,12 +2763,14 @@ async def _stream_responses_with_session(
         http_payload_dict,
         responses_lite=_payload_uses_responses_lite(http_payload_dict),
     )
+    strip_subscription_prompt_cache_retention(http_payload_dict)
     websocket_payload_dict = dict(payload_dict)
     _set_responses_lite_websocket_client_metadata(websocket_payload_dict)
     _finalize_responses_lite_reasoning_context(
         websocket_payload_dict,
         responses_lite=_payload_has_responses_lite_websocket_marker(websocket_payload_dict),
     )
+    strip_subscription_prompt_cache_retention(websocket_payload_dict)
     payload_json = json.dumps(websocket_payload_dict, ensure_ascii=True, separators=(",", ":"))
     payload_size_estimate_bytes = len(payload_json.encode("utf-8"))
     transport_mode = _configured_stream_transport(

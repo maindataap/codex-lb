@@ -877,6 +877,24 @@ def _error_details_from_envelope(payload: OpenAIErrorEnvelope) -> tuple[str | No
     return code if isinstance(code, str) else None, message if isinstance(message, str) else None
 
 
+def _is_prompt_cache_retention_compat_error(
+    *,
+    status_code: int,
+    payload: OpenAIErrorEnvelope,
+    model: str,
+) -> bool:
+    """Return whether GPT-5.6 rejected cache-key state as deprecated retention."""
+
+    if status_code != 400 or not model.lower().startswith("gpt-5.6"):
+        return False
+    error = payload.get("error")
+    if not isinstance(error, dict) or error.get("code") != "invalid_parameter":
+        return False
+    param = error.get("param")
+    message = error.get("message")
+    return param == "prompt_cache_retention" or message == "prompt_cache_retention is not supported on this model"
+
+
 def _error_details_from_failed_event(payload: ResponseFailedEvent) -> tuple[str | None, str | None]:
     response = payload.get("response")
     if not isinstance(response, dict):
@@ -2816,9 +2834,56 @@ async def _stream_responses_with_session(
         current_headers: Mapping[str, str],
         current_timeout: aiohttp.ClientTimeout,
     ) -> AsyncIterator[str]:
+        nonlocal status_code, error_code, error_message, seen_terminal
+
         try:
-            async for event_block in _stream_via_http_attempt(current_headers, current_timeout):
+            async for event_block in _stream_via_http_attempt(current_headers, current_timeout, payload_dict):
                 yield event_block
+        except ProxyResponseError as exc:
+            if "prompt_cache_key" not in payload_dict or not _is_prompt_cache_retention_compat_error(
+                status_code=exc.status_code,
+                payload=exc.payload,
+                model=payload.model,
+            ):
+                raise
+            retry_payload = dict(payload_dict)
+            retry_payload.pop("prompt_cache_key", None)
+            retry_remaining_timeout = _remaining_total_timeout(
+                request_total_timeout,
+                pre_request_started_at,
+                time.monotonic(),
+            )
+            retry_timeout = aiohttp.ClientTimeout(
+                total=retry_remaining_timeout,
+                sock_connect=effective_connect_timeout,
+                sock_read=effective_idle_timeout,
+            )
+            status_code = None
+            error_code = None
+            error_message = None
+            seen_terminal = False
+            logger.warning(
+                "prompt_cache_key_compat_retry request_id=%s model=%s status=%s",
+                get_request_id(),
+                payload.model,
+                exc.status_code,
+            )
+            archive_json(
+                direction="codex_to_server",
+                kind="responses",
+                transport="http",
+                payload=retry_payload,
+                account_id=account_id,
+                method="POST",
+                url=url,
+                headers=current_headers,
+                extra={"compatibility_retry": "without_prompt_cache_key"},
+            )
+            try:
+                async for event_block in _stream_via_http_attempt(current_headers, retry_timeout, retry_payload):
+                    yield event_block
+            except aiohttp.SocketTimeoutError as retry_exc:
+                raise StreamIdleTimeoutError() from retry_exc
         except aiohttp.SocketTimeoutError as exc:
             # A socket read timeout means the connection was established and
             # then produced nothing. That is an idle stream, not a transport
@@ -2829,6 +2894,7 @@ async def _stream_responses_with_session(
     async def _stream_via_http_attempt(
         current_headers: Mapping[str, str],
         current_timeout: aiohttp.ClientTimeout,
+        current_payload: Mapping[str, JsonValue],
     ) -> AsyncIterator[str]:
         nonlocal status_code, last_stream_activity_at, error_code, error_message, seen_terminal
 
@@ -2837,7 +2903,7 @@ async def _stream_responses_with_session(
             active_codex_client = codex_client or CodexClient(create_codex_session())
             try:
                 request_kwargs: dict[str, Any] = {
-                    "json": payload_dict,
+                    "json": current_payload,
                     "headers": current_headers,
                     "timeout": remaining_request_timeout or request_total_timeout,
                     "buffer_response": False,
@@ -2943,7 +3009,7 @@ async def _stream_responses_with_session(
         async with _service_circuit_breaker_context(
             client_session.post(
                 url,
-                json=payload_dict,
+                json=current_payload,
                 headers=current_headers,
                 timeout=current_timeout,
             ),

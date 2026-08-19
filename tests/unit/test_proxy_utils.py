@@ -7698,6 +7698,178 @@ async def test_stream_responses_derives_lite_http_header_from_additional_tools(m
 
 
 @pytest.mark.asyncio
+async def test_stream_responses_retries_once_without_cache_key_after_exact_retention_rejection(monkeypatch):
+    class Settings:
+        upstream_base_url = "https://chatgpt.com/backend-api"
+        upstream_connect_timeout_seconds = 8.0
+        stream_idle_timeout_seconds = 45.0
+        max_sse_event_bytes = 1024
+        image_inline_fetch_enabled = False
+        trace_channels = frozenset()
+        proxy_request_budget_seconds = 15.0
+        upstream_stream_transport = "http"
+
+    class Response:
+        def __init__(self, *, status: int, payload: dict[str, object] | None = None, chunks: list[bytes] | None = None):
+            self.status = status
+            self.reason = "Bad Request" if status >= 400 else "OK"
+            self._payload = payload
+            self.content = _DummyContent(chunks or [])
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def json(self, *, content_type=None):
+            del content_type
+            assert self._payload is not None
+            return self._payload
+
+    class Session:
+        def __init__(self, responses: list[Response]):
+            self._responses = iter(responses)
+            self.calls: list[dict[str, object]] = []
+
+        def post(self, url: str, *, json=None, headers=None, timeout=None):
+            self.calls.append({"url": url, "json": json, "headers": headers, "timeout": timeout})
+            return next(self._responses)
+
+    rejection = {
+        "error": {
+            "message": "prompt_cache_retention is not supported on this model",
+            "type": "invalid_request_error",
+            "param": "prompt_cache_retention",
+            "code": "invalid_parameter",
+        }
+    }
+    session = Session(
+        [
+            Response(status=400, payload=rejection),
+            Response(
+                status=200,
+                chunks=[b'data: {"type":"response.completed","response":{"id":"resp_retry"}}\n\n'],
+            ),
+        ]
+    )
+    payload = ResponsesRequest.model_validate(
+        {
+            "model": "gpt-5.6-sol",
+            "instructions": "",
+            "input": "hi",
+            "stream": True,
+            "prompt_cache_key": "cache-key",
+        }
+    )
+    monkeypatch.setattr(proxy_module, "get_settings", lambda: Settings())
+    monkeypatch.setattr(proxy_module, "_maybe_log_upstream_request_start", lambda **kwargs: None)
+    monkeypatch.setattr(proxy_module, "_maybe_log_upstream_request_complete", lambda **kwargs: None)
+
+    events = [
+        event
+        async for event in proxy_module.stream_responses(
+            payload,
+            headers={},
+            access_token="token",
+            account_id="acc_1",
+            raise_for_status=True,
+            session=cast(proxy_module.aiohttp.ClientSession, session),
+        )
+    ]
+
+    assert events == ['data: {"type":"response.completed","response":{"id":"resp_retry"}}\n\n']
+    assert len(session.calls) == 2
+    assert cast(dict[str, object], session.calls[0]["json"])["prompt_cache_key"] == "cache-key"
+    assert "prompt_cache_key" not in cast(dict[str, object], session.calls[1]["json"])
+
+
+def test_prompt_cache_retention_compat_error_rejects_unrelated_400():
+    assert not proxy_module._is_prompt_cache_retention_compat_error(
+        status_code=400,
+        payload={
+            "error": {
+                "message": "temperature is not supported on this model",
+                "param": "temperature",
+                "code": "invalid_parameter",
+            }
+        },
+        model="gpt-5.6-sol",
+    )
+
+
+@pytest.mark.asyncio
+async def test_stream_responses_does_not_repeat_cache_compat_retry(monkeypatch):
+    class Settings:
+        upstream_base_url = "https://chatgpt.com/backend-api"
+        upstream_connect_timeout_seconds = 8.0
+        stream_idle_timeout_seconds = 45.0
+        max_sse_event_bytes = 1024
+        image_inline_fetch_enabled = False
+        trace_channels = frozenset()
+        proxy_request_budget_seconds = 15.0
+        upstream_stream_transport = "http"
+
+    class Response:
+        status = 400
+        reason = "Bad Request"
+        content = _DummyContent([])
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def json(self, *, content_type=None):
+            del content_type
+            return {
+                "error": {
+                    "message": "prompt_cache_retention is not supported on this model",
+                    "param": "prompt_cache_retention",
+                    "code": "invalid_parameter",
+                }
+            }
+
+    class Session:
+        def __init__(self):
+            self.calls: list[dict[str, object]] = []
+
+        def post(self, url: str, *, json=None, headers=None, timeout=None):
+            self.calls.append({"url": url, "json": json, "headers": headers, "timeout": timeout})
+            return Response()
+
+    session = Session()
+    payload = ResponsesRequest.model_validate(
+        {
+            "model": "gpt-5.6-sol",
+            "instructions": "",
+            "input": "hi",
+            "stream": True,
+            "prompt_cache_key": "cache-key",
+        }
+    )
+    monkeypatch.setattr(proxy_module, "get_settings", lambda: Settings())
+    monkeypatch.setattr(proxy_module, "_maybe_log_upstream_request_start", lambda **kwargs: None)
+    monkeypatch.setattr(proxy_module, "_maybe_log_upstream_request_complete", lambda **kwargs: None)
+
+    with pytest.raises(proxy_module.ProxyResponseError):
+        _ = [
+            event
+            async for event in proxy_module.stream_responses(
+                payload,
+                headers={},
+                access_token="token",
+                account_id="acc_1",
+                raise_for_status=True,
+                session=cast(proxy_module.aiohttp.ClientSession, session),
+            )
+        ]
+
+    assert len(session.calls) == 2
+
+
+@pytest.mark.asyncio
 async def test_stream_responses_uses_websocket_transport_and_marks_lite_payload(monkeypatch):
     class Settings:
         upstream_base_url = "https://chatgpt.com/backend-api"

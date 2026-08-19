@@ -12,3 +12,8 @@ Before every subscription-upstream Responses attempt, the proxy MUST remove the 
 - **WHEN** the proxy reconstructs or retries a subscription Responses request whose source payload contained `prompt_cache_retention`
 - **THEN** every upstream attempt omits `prompt_cache_retention`
 
+#### Scenario: Upstream misattributes cache-key state to deprecated retention
+- **WHEN** a GPT-5.6 subscription Responses attempt containing `prompt_cache_key` is rejected with HTTP 400 `invalid_parameter` specifically for `prompt_cache_retention`
+- **THEN** the proxy retries the same request once without `prompt_cache_key`
+- **AND** the proxy MUST NOT apply this retry to any other upstream error
+- **AND** the compatibility retry MUST NOT repeat if the retry is also rejected

@@ -29,10 +29,17 @@ Remove `prompt_cache_retention` and preserve `prompt_cache_key`. The subscriptio
 
 Alternative: translate to `prompt_cache_options.ttl`. Rejected because subscription-upstream support is not established and the proxy already strips explicit cache controls for that backend.
 
+### Retry once without explicit cache affinity after the exact rejection
+
+Preserve `prompt_cache_key` on the normal attempt. If GPT-5.6 nevertheless returns HTTP 400 `invalid_parameter` specifically naming `prompt_cache_retention`, retry once without `prompt_cache_key`. The validation failure occurs before generation, so this retry cannot duplicate generated output. This limits the cache-affinity loss to requests where upstream has already rejected the keyed attempt and avoids disabling automatic cache affinity globally.
+
+Alternative: remove `prompt_cache_key` from every GPT-5.6 request. Rejected because the field is supported and recommended; the observed failure is intermittent and should not penalize healthy requests.
+
 ## Risks / Trade-offs
 
 - [Risk] A future subscription backend could support the field. → Mitigation: this guard is scoped to subscription egress; OpenAI-compatible model sources keep their own forwarding contract.
 - [Risk] One serializer path could omit the final guard. → Mitigation: test both HTTP and WebSocket wire payload construction and reuse the same sanitizer.
+- [Risk] A broad 400 retry could duplicate or mask unrelated failures. → Mitigation: require the exact status, code, parameter, model family, and presence of `prompt_cache_key`, then retry at most once.
 
 ## Migration Plan
 

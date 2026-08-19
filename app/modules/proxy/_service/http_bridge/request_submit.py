@@ -49,6 +49,7 @@ from app.core.errors import (
 from app.core.openai.parsing import parse_sse_event
 from app.core.openai.requests import (
     ResponsesRequest,
+    strip_subscription_prompt_cache_controls,
     strip_subscription_prompt_cache_retention,
 )
 from app.core.resilience.overload import is_local_overload_error_code
@@ -238,6 +239,8 @@ async def _send_http_bridge_request_text_with_archive_id(
     request_state: _WebSocketRequestState,
     text_data: str,
 ) -> None:
+    text_data = _strip_subscription_prompt_cache_controls_from_response_create_text(text_data)
+    request_state.request_text = text_data
     token = set_request_id(request_state.archive_request_id)
     try:
         request_state.response_create_sent_at = _service_time().monotonic()
@@ -281,6 +284,14 @@ def _text_with_account_installation_id(text_data: str, codex_installation_id: st
         return text_data
     apply_codex_installation_metadata(cast(dict[str, JsonValue], payload), codex_installation_id)
     strip_subscription_prompt_cache_retention(cast(dict[str, JsonValue], payload))
+    return json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
+
+
+def _strip_subscription_prompt_cache_controls_from_response_create_text(text_data: str) -> str:
+    payload = json.loads(text_data)
+    if not isinstance(payload, dict):
+        return text_data
+    strip_subscription_prompt_cache_controls(cast(dict[str, JsonValue], payload))
     return json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
 
 

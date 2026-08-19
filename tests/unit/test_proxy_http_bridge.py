@@ -47,6 +47,9 @@ from app.modules.proxy._service.http_bridge import request_submit as http_bridge
 from app.modules.proxy._service.http_bridge import retry_circuit as http_bridge_retry_circuit_module
 from app.modules.proxy._service.http_bridge import streaming as http_bridge_streaming_module
 from app.modules.proxy._service.http_bridge import upstream_events as http_bridge_upstream_events_module
+from app.modules.proxy._service.http_bridge.request_submit import (
+    _strip_subscription_prompt_cache_controls_from_response_create_text,
+)
 from app.modules.proxy.account_cache import clear_account_routing_unavailable, mark_account_routing_unavailable
 from app.modules.proxy.continuity import (
     is_http_bridge_account_neutral_replay,
@@ -5223,6 +5226,40 @@ def test_http_bridge_request_text_replaces_client_installation_id() -> None:
     }
     assert fresh_payload["prompt_cache_key"] == "fresh-cache-key"
     assert "prompt_cache_retention" not in fresh_payload
+
+
+def test_http_bridge_final_response_create_text_strips_nested_prompt_cache_retention() -> None:
+    text_data = json.dumps(
+        {
+            "type": "response.create",
+            "response": {
+                "model": "gpt-5.6-sol",
+                "prompt_cache_key": "thread_123",
+                "promptCacheRetention": "24h",
+                "prompt_cache_options": {"ttl": "30m"},
+                "input": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "input_text",
+                                "text": "inspect",
+                                "prompt_cache_breakpoint": {"mode": "explicit"},
+                            }
+                        ],
+                    }
+                ],
+            },
+        },
+        separators=(",", ":"),
+    )
+
+    updated = json.loads(_strip_subscription_prompt_cache_controls_from_response_create_text(text_data))
+
+    assert updated["response"]["prompt_cache_key"] == "thread_123"
+    assert "promptCacheRetention" not in updated["response"]
+    assert "prompt_cache_options" not in updated["response"]
+    assert "prompt_cache_breakpoint" not in updated["response"]["input"][0]["content"][0]
 
 
 def test_http_bridge_request_text_rejects_installation_metadata_size_overflow(

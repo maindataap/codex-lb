@@ -810,7 +810,7 @@ def _strip_unsupported_fields(
 ) -> MutableJsonObject:
     _normalize_openai_compatible_aliases(payload)
     _normalize_service_tier_aliases(payload)
-    _strip_subscription_prompt_cache_controls(payload)
+    strip_subscription_prompt_cache_controls(payload)
     _sanitize_interleaved_reasoning_input(payload)
     _strip_poisoned_local_compact_fallback_items(payload)
     if strip_replayed_tool_call_namespaces:
@@ -830,6 +830,11 @@ def strip_subscription_prompt_cache_retention(payload: MutableJsonObject) -> Non
     """Remove the deprecated cache-retention control before subscription egress."""
 
     payload.pop("prompt_cache_retention", None)
+    payload.pop("promptCacheRetention", None)
+    response_payload = payload.get("response")
+    if isinstance(response_payload, dict):
+        response_payload.pop("prompt_cache_retention", None)
+        response_payload.pop("promptCacheRetention", None)
 
 
 def responses_request_has_explicit_prompt_cache_controls(payload: ResponsesRequest) -> bool:
@@ -856,7 +861,7 @@ def _contains_explicit_prompt_cache_breakpoint(value: JsonValue) -> bool:
     return any(_contains_explicit_prompt_cache_breakpoint(child) for child in value.values())
 
 
-def _strip_subscription_prompt_cache_controls(payload: MutableJsonObject) -> None:
+def strip_subscription_prompt_cache_controls(payload: MutableJsonObject) -> None:
     """Remove controls rejected by the Codex subscription upstream.
 
     OpenAI-compatible model sources use ``model_dump_for_forwarding`` and do
@@ -865,6 +870,11 @@ def _strip_subscription_prompt_cache_controls(payload: MutableJsonObject) -> Non
 
     payload.pop("prompt_cache_options", None)
     _strip_subscription_prompt_cache_breakpoints(payload.get("input"))
+    strip_subscription_prompt_cache_retention(payload)
+    response_payload = payload.get("response")
+    if isinstance(response_payload, dict):
+        response_payload.pop("prompt_cache_options", None)
+        _strip_subscription_prompt_cache_breakpoints(response_payload.get("input"))
 
 
 def _strip_subscription_prompt_cache_breakpoints(value: JsonValue | None) -> None:
